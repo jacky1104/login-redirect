@@ -1,19 +1,19 @@
-import { HttpInterceptorFn, HttpRequest, HttpHandlerFn, HttpErrorResponse } from '@angular/common/http';
+import { HttpInterceptorFn, HttpRequest, HttpHandlerFn, HttpErrorResponse, HttpEvent } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { Router } from '@angular/router';
-import { catchError, switchMap, throwError, of } from 'rxjs';
+import { catchError, switchMap, throwError, Observable, filter, take } from 'rxjs';
 import { AuthService } from '../services/auth.service';
 
 // Flag to prevent multiple simultaneous refresh attempts
 let isRefreshing = false;
 // Store pending requests to retry after refresh
-let pendingRequests: Array<{ req: HttpRequest<unknown>; next: HttpHandlerFn; }> = [];
+let refreshSubject: Observable<string> | null = null;
 
 /**
  * AuthInterceptor adds JWT token to outgoing requests and handles 401 errors
  * by attempting to refresh the access token using the refresh token cookie
  */
-export const authInterceptor: HttpInterceptorFn = (req: HttpRequest<unknown>, next: HttpHandlerFn) => {
+export const authInterceptor: HttpInterceptorFn = (req, next): Observable<HttpEvent<unknown>> => {
   const authService = inject(AuthService);
   const router = inject(Router);
 
@@ -61,27 +61,22 @@ function handle401Error(
   next: HttpHandlerFn,
   authService: AuthService,
   router: Router
-) {
+): Observable<HttpEvent<unknown>> {
   if (!isRefreshing) {
     isRefreshing = true;
+    refreshSubject = authService.refresh();
 
-    return authService.refresh().pipe(
+    return refreshSubject.pipe(
       switchMap(newToken => {
         isRefreshing = false;
 
         // Retry the original request with new token
         const newReq = addTokenHeader(req, newToken);
-
-        // Retry any pending requests
-        retryPendingRequests(authService);
-
         return next(newReq);
       }),
       catchError(refreshError => {
         isRefreshing = false;
-
-        // Clear pending requests
-        pendingRequests = [];
+        refreshSubject = null;
 
         // Refresh failed, redirect to login with return URL
         const returnUrl = encodeURIComponent(router.url);
@@ -90,25 +85,17 @@ function handle401Error(
         return throwError(() => refreshError);
       })
     );
+  } else if (refreshSubject) {
+    // Another refresh is in progress, wait for it and retry
+    return refreshSubject.pipe(
+      filter(token => token !== null),
+      take(1),
+      switchMap(newToken => {
+        const newReq = addTokenHeader(req, newToken);
+        return next(newReq);
+      })
+    );
   } else {
-    // Another refresh is in progress, queue this request
-    return new Promise<HttpRequest<unknown>>((resolve) => {
-      pendingRequests.push({ req, next });
-    }) as any;
+    return throwError(() => new Error('Refresh in progress but no subject available'));
   }
-}
-
-/**
- * Retry all pending requests after successful refresh
- */
-function retryPendingRequests(authService: AuthService): void {
-  const token = authService.getAccessToken();
-  if (!token) return;
-
-  pendingRequests.forEach(({ req, next }) => {
-    const newReq = addTokenHeader(req, token);
-    next(newReq);
-  });
-
-  pendingRequests = [];
 }
