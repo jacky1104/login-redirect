@@ -1,0 +1,26 @@
+<div class="dashboard-container">
+  <header class="dashboard-header">
+    <h1>Dashboard</h1>
+    <button class="logout-btn" (click)="logout()">Logout</button>
+  </header>
+
+  <main class="dashboard-content">
+    <div class="welcome-card" *ngIf="currentUser$ | async as user">
+      <h2>Welcome!</h2>
+      <p>You are logged in as <strong>{{ user.email }}</strong></p>
+      <p>User ID: {{ user.userID }}</p>
+    </div>
+
+    <div class="info-cards">
+      <div class="info-card">
+        <h3>Protected Content</h3>
+        <p>This page is protected by AuthGuard. You can only access it when logged in.</p>
+      </div>
+
+      <div class="info-card">
+        <h3>Return URL Feature</h3>
+        <p>Try accessing <code>/dashboard/protected</code> directly when logged out. You'll be redirected to login, then back to your original URL after login.</p>
+      </div>
+    </div>
+  </main>
+</div>
